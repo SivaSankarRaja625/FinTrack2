@@ -685,3 +685,174 @@ describe('independent review cases: matching and duplicates', () => {
     expect(previews.map((p) => p.duplicate)).toEqual([false, true])
   })
 })
+
+describe('second review cases', () => {
+  const parse = (body: string) => parseFinancialSms(sms(body))
+
+  it('does not treat a merchant name starting with "lac" as lakh', () => {
+    expect(parse('Spent Rs 1,299 LACOSTE INDIA on Card XX1234')?.amountPaise).toBe(
+      129_900,
+    )
+    expect(parse('Rs.1,299 Lacoste purchase debited from A/c XX1234')?.amountPaise).toBe(
+      129_900,
+    )
+  })
+
+  it('prefers an amount with a currency over a bare number after the verb', () => {
+    expect(
+      parse('Your A/c XX1234 debited for 2 items Rs 500 at DMART')?.amountPaise,
+    ).toBe(50_000)
+    expect(
+      parse('Your HDFC Card XX1234 has been credited with 150 Reward Points'),
+    ).toBeNull()
+  })
+
+  it('drops a failed payment that will be reversed, but keeps the reversal credit', () => {
+    expect(
+      parse(
+        'UPI txn of Rs 500 to RAJ failed, Rs 500 debited from A/c XX1234 will be reversed in 48 hrs',
+      ),
+    ).toBeNull()
+    const reversal = parse('Rs.300 reversed to your A/c XX1234 for failed txn Ref 556677')
+    expect(reversal?.kind).toBe('income')
+    expect(reversal?.amountPaise).toBe(30_000)
+  })
+
+  it.each([
+    'Your A/c XX1234 is debited for Rs.10,000.00 towards ICICI Bank Credit Card XX5678 payment.',
+    'Rs 3,000 debited from A/c XX1234 for Credit Card payment XX5678',
+  ])('skips the debit leg of a credit-card bill payment: %s', (body) => {
+    expect(parse(body)).toBeNull()
+  })
+
+  it('keeps a payment towards a gift card', () => {
+    expect(
+      parse('Rs 500 paid towards your Amazon Pay gift card from A/c XX1234')?.amountPaise,
+    ).toBe(50_000)
+  })
+
+  it('keeps a debit whose own clause mentions a due date or collect request', () => {
+    expect(
+      parse('Your EMI of Rs 2,500 due on 05-02-26 has been debited from A/c XX1234')
+        ?.amountPaise,
+    ).toBe(250_000)
+    expect(
+      parse(
+        'Rs.500 debited from a/c XX1234 towards collect request of merchant@ybl. Ref 778899001122',
+      )?.amountPaise,
+    ).toBe(50_000)
+  })
+
+  it('does not read digits of a date or account number as the amount', () => {
+    expect(
+      parse('A/c XX1234 debited on 14-02-26 INR 500.00 at SWIGGY')?.amountPaise,
+    ).toBe(50_000)
+    expect(parse('Card XX4321 INR 1,250.00 spent at AMAZON')?.amountPaise).toBe(125_000)
+  })
+
+  it('reads payees after a VPA in brackets and names with abbreviations', () => {
+    expect(
+      parse(
+        'Rs.5000 debited from a/c **1234 on 14-02-26 to VPA abc@ybl(UPI Ref No 604512345678). Not you? Call on 18002586161 to report',
+      )?.merchant,
+    ).toBe('abc@ybl')
+    expect(
+      parse('Rs 450 spent on card XX1234 at St. Johns Cafe on 14-02-26')?.merchant,
+    ).toBe('St. Johns Cafe')
+    expect(parse('Rs 800 debited from A/c XX1234 to Dr. Mehta Clinic')?.merchant).toBe(
+      'Dr. Mehta Clinic',
+    )
+    expect(parse('Rs 2,000 credited to A/c XX1234 from MR. A. SHARMA')?.merchant).toBe(
+      'MR. A. SHARMA',
+    )
+    expect(parse('Rs 900 debited from A/c XX1234 to M/s. Sharma & Sons')?.merchant).toBe(
+      'Sharma & Sons',
+    )
+  })
+
+  it('reads formats that were dropped before', () => {
+    const bob = parse(
+      'Rs.500.00 Dr. from A/C XXXXXX1234 and Cr. to raj@okaxis. Ref 123456789',
+    )
+    expect(bob?.kind).toBe('expense')
+    expect(bob?.merchant).toBe('raj@okaxis')
+    expect(bob?.rawAccountDigits).toBe('1234')
+    expect(
+      parse('Txn Rs.250 on HDFC Bank Card XX1234 at ZOMATO on 14-02-26 is successful')
+        ?.merchant,
+    ).toBe('ZOMATO')
+    const autopay = parse(
+      'Autopay of Rs 199 for NETFLIX executed successfully from A/c XX1234',
+    )
+    expect(autopay?.amountPaise).toBe(19_900)
+    expect(autopay?.merchant).toBe('NETFLIX')
+    expect(
+      parse('Rs 5000 transferred from A/c XX1234 to A/c XX9876 via IMPS')
+        ?.rawAccountDigits,
+    ).toBe('1234')
+    expect(
+      parse('IMPS of Rs 1,000 to RAJ KUMAR from A/c XX1234 is successful')?.amountPaise,
+    ).toBe(100_000)
+  })
+
+  it('skips wallet loads, which are transfers', () => {
+    expect(
+      parse('Rs.500 added to your Paytm Wallet. Updated balance Rs 1,200'),
+    ).toBeNull()
+  })
+
+  it('reads ICICI "UPI:" references', () => {
+    expect(
+      parse(
+        'ICICI Bank Acct XX123 debited for Rs 240.00 on 11-Dec-26; AMAZON credited. UPI:604512345678',
+      )?.reference,
+    ).toBe('604512345678')
+  })
+})
+
+describe('second review: fingerprint matches use up their transaction', () => {
+  it('lets an identical earlier SMS be imported when only the later one was', () => {
+    const account: Account = {
+      id: 'a1234',
+      name: 'HDFC 1234',
+      institution: 'HDFC',
+      type: 'savings',
+      openingBalancePaise: 0,
+      includeInNetWorth: true,
+      archived: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }
+    const body = 'Rs 200 spent on card XX1234 at TEA STALL'
+    const a = sms(body, { id: 'a', dateMs: new Date('2026-12-11T10:00:00').getTime() })
+    const b = sms(body, { id: 'b', dateMs: new Date('2026-12-11T12:00:00').getTime() })
+    const imported: Transaction = {
+      id: 'T',
+      accountId: 'a1234',
+      destinationAccountId: null,
+      categoryId: null,
+      kind: 'expense',
+      amountPaise: 20_000,
+      date: '2026-12-11',
+      description: 'TEA STALL',
+      note: '',
+      tags: [],
+      cleared: true,
+      splits: [],
+      recurringRuleId: null,
+      importBatchId: null,
+      smsFingerprint: parseFinancialSms(b)!.fingerprint,
+      createdAt: '2026-12-11T00:00:00Z',
+      updatedAt: '2026-12-11T00:00:00Z',
+    }
+    const previews = previewSmsTransactions({
+      messages: [a, b],
+      accounts: [account],
+      categories: [],
+      existingTransactions: [imported],
+    })
+    const bySms = Object.fromEntries(previews.map((p) => [p.smsId, p]))
+    expect(bySms.b?.matchedTransactionId).toBe('T')
+    expect(bySms.a?.matchedTransactionId).toBeNull()
+  })
+})

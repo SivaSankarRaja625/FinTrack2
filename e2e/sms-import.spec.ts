@@ -7,8 +7,9 @@ import {
   nativeCalls,
   scheduledNotifications,
   type FakeSms,
+  unhandledNativeCalls,
 } from './support/android'
-import { createWorkspace, openSection, test } from './support/finance'
+import { appPin, createWorkspace, openSection, test } from './support/finance'
 import { addAccount } from './support/records'
 
 // createWorkspace sets the clock to 14 Feb 2026, 10:00 in India.
@@ -96,6 +97,11 @@ function row(dialog: Locator, text: string, index = 0): Locator {
 test.beforeEach(() => {
   // The SMS feature exists only in the Android app; one phone-sized run covers it.
   test.skip(test.info().project.name !== 'chromium-mobile')
+})
+
+test.afterEach(async ({ page }) => {
+  // Every native call the app made must be one the Android fake emulates.
+  expect(await unhandledNativeCalls(page)).toEqual([])
 })
 
 test('the web build offers no SMS scan or SMS reminder controls', async ({ page }) => {
@@ -350,15 +356,49 @@ test('the daily SMS reminder is scheduled at the chosen time and opens the scan'
   await expect(page.getByLabel('Daily reminder time')).toHaveCount(0)
 })
 
-test('a notification for another site or app is ignored', async ({ page }) => {
+test('only FinTrack in-app reminder routes are opened from a notification', async ({
+  page,
+}) => {
   await setUpAndroidWorkspace(page)
-  await emitNativeEvent(page, 'LocalNotifications', 'localNotificationActionPerformed', {
-    actionId: 'tap',
-    notification: { id: 1, extra: { source: 'finapp', route: '//evil.example/path' } },
-  })
-  await emitNativeEvent(page, 'LocalNotifications', 'localNotificationActionPerformed', {
-    actionId: 'tap',
-    notification: { id: 2, extra: { source: 'other', route: '/settings' } },
-  })
-  await expect(page).toHaveURL(/\/transactions$/)
+  const tap = (id: number, extra: Record<string, string>) =>
+    emitNativeEvent(page, 'LocalNotifications', 'localNotificationActionPerformed', {
+      actionId: 'tap',
+      notification: { id, extra },
+    })
+  // Each event reaches the app's listener, which ignores it.
+  expect(await tap(1, { source: 'finapp', route: '//evil.example/path' })).toBe(1)
+  expect(await tap(2, { source: 'finapp', route: 'https://evil.example/' })).toBe(1)
+  expect(await tap(3, { source: 'other', route: '/settings' })).toBe(1)
+  // A valid tap afterwards proves the earlier ones were processed and ignored.
+  expect(await tap(4, { source: 'finapp', route: '/alerts' })).toBe(1)
+  await expect(page).toHaveURL(/\/alerts$/)
+  await expect(page.getByRole('heading', { name: 'Alerts', exact: true })).toBeVisible()
+})
+
+test('a reminder tapped while the app is locked opens after unlocking', async ({
+  page,
+}) => {
+  await setUpAndroidWorkspace(page)
+  await page.getByRole('button', { name: 'Lock application' }).click()
+  await expect(page.getByRole('heading', { name: 'Unlock FinTrack' })).toBeVisible()
+
+  // No screen is listening while locked; Android holds the tap until one is.
+  const delivered = await emitNativeEvent(
+    page,
+    'LocalNotifications',
+    'localNotificationActionPerformed',
+    {
+      actionId: 'tap',
+      notification: {
+        id: 7,
+        extra: { source: 'finapp', route: '/transactions?action=scan-sms' },
+      },
+    },
+  )
+  expect(delivered).toBe(0)
+  await expect(page.getByRole('dialog', { name: 'Scan SMS transactions' })).toHaveCount(0)
+
+  await page.getByLabel('App PIN').fill(appPin)
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Scan SMS transactions' })).toBeVisible()
 })

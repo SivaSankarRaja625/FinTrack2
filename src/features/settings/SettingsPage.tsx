@@ -620,7 +620,7 @@ export function SettingsPage() {
                     <label className="check-row">
                       <input
                         type="checkbox"
-                        checked={settings.smsExpenseReminderEnabled ?? true}
+                        checked={settings.smsExpenseReminderEnabled ?? false}
                         onChange={(event) =>
                           void saveSettings({
                             smsExpenseReminderEnabled: event.target.checked,
@@ -629,7 +629,7 @@ export function SettingsPage() {
                       />
                       <span>Remind daily to review and scan expenses</span>
                     </label>
-                    {(settings.smsExpenseReminderEnabled ?? true) ? (
+                    {(settings.smsExpenseReminderEnabled ?? false) ? (
                       <label className="field">
                         <span>Reminder time</span>
                         <input

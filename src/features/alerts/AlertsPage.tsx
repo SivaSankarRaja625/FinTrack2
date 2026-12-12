@@ -449,7 +449,7 @@ export function AlertsPage() {
                 <label className="switch-row field-span">
                   <input
                     type="checkbox"
-                    checked={settings.smsExpenseReminderEnabled ?? true}
+                    checked={settings.smsExpenseReminderEnabled ?? false}
                     onChange={(event) =>
                       void updateSettings({
                         smsExpenseReminderEnabled: event.target.checked,
@@ -459,7 +459,7 @@ export function AlertsPage() {
                   <span>Daily SMS expense reminder</span>
                 </label>
               ) : null}
-              {smsAvailable && (settings.smsExpenseReminderEnabled ?? true) ? (
+              {smsAvailable && (settings.smsExpenseReminderEnabled ?? false) ? (
                 <label className="field">
                   <span>Daily reminder time</span>
                   <input
