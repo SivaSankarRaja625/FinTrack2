@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, parseISO, subDays } from 'date-fns'
+import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns'
 
 import { formatMoney } from './money'
 import { nextDepositInterestDate } from './deposit-schedule'
@@ -14,6 +14,12 @@ export interface DatedReminder {
   detail: string
   evidence: string
   snoozedUntil?: string
+  /** Local time (HH:mm) to notify, instead of the end of quiet hours. */
+  atTime?: string
+  /** False when a missed reminder should not be sent late as a catch-up. */
+  catchUp?: boolean
+  /** Notification text, when the generic due-date wording does not fit. */
+  notificationBody?: string
 }
 
 export function policyReminders(
@@ -136,23 +142,28 @@ export function depositReminders(
 
 function smsExpenseReminder(settings: AppSettings, now = new Date()): DatedReminder[] {
   if (!settings.smsExpenseReminderEnabled) return []
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  const todayStr = `${year}-${month}-${day}`
-  return [
-    {
-      key: `sms-expense-reminder:${todayStr}`,
-      ruleType: 'recurring-due',
+  const time = /^\d{2}:\d{2}$/u.test(settings.smsExpenseReminderTime ?? '')
+    ? settings.smsExpenseReminderTime!
+    : '21:00'
+  // Today and tomorrow, so the next reminder is scheduled even if the app is
+  // not opened again before then.
+  return [0, 1].map((offset) => {
+    const date = format(addDays(now, offset), 'yyyy-MM-dd')
+    return {
+      key: `sms-expense-reminder:${date}`,
+      ruleType: 'recurring-due' as const,
       title: 'Review today’s expenses',
-      date: todayStr,
+      date,
       route: '/transactions?action=scan-sms',
       leadDays: [0],
+      atTime: time,
+      catchUp: false,
+      notificationBody: 'Scan today’s SMS and review your expenses in FinTrack.',
       detail:
         'Scan and review received transaction SMS messages to keep your ledger up to date.',
-      evidence: `Daily reminder configured for ${settings.smsExpenseReminderTime ?? '21:00'}.`,
-    },
-  ]
+      evidence: `Daily reminder configured for ${time}.`,
+    }
+  })
 }
 
 export function collectDatedReminders(
@@ -227,16 +238,19 @@ export function planScheduledReminders(
       continue
     }
     let missed = false
+    const [atHour, atMinute] = reminder.atTime
+      ? reminder.atTime.split(':').map(Number)
+      : [hour, minute]
     for (const days of new Set(reminder.leadDays)) {
       const at = subDays(parseISO(reminder.date), days)
-      at.setHours(hour, minute, 0, 0)
+      at.setHours(atHour ?? hour, atMinute ?? minute, 0, 0)
       if (at.getTime() <= effectiveNow.getTime()) {
         missed = true
       } else {
         result.push({ ...reminder, stage: `lead-${days}`, at })
       }
     }
-    if (missed) {
+    if (missed && reminder.catchUp !== false) {
       const catchUp = new Date(effectiveNow.getTime() + 60_000)
       const catchUpMinutes = catchUp.getHours() * 60 + catchUp.getMinutes()
       const quiet =

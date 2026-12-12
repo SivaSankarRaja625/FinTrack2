@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 
 import type { IconName } from '../ui/Icon'
 import { Icon } from '../ui/Icon'
+import { onReminderOpened } from '../platform/notifications'
 import { useFinance } from './FinanceContext'
 import { useSecurity } from './SecurityContext'
 
@@ -54,6 +55,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { lock } = useSecurity()
   const { data, alerts } = useFinance()
   const location = useLocation()
+  const navigate = useNavigate()
+  // Tapping a reminder notification opens the screen it is about.
+  useEffect(() => onReminderOpened((route) => navigate(route)), [navigate])
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [focusDestination, setFocusDestination] = useState<string | null>(null)
   const drawerRef = useRef<HTMLElement>(null)

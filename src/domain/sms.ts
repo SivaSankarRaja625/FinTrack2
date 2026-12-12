@@ -62,13 +62,26 @@ const PROMO_PATTERN =
   /\b(?:apply\s+now|claim\s+now|pre-approved|eligible\s+for|click\s+here|congratulations)\b/i
 const POSTED_WORD_PATTERN = /\b(?:debited|spent|paid|withdrawn|credited|refund(?:ed)?)\b/i
 
-/** Messages about money that has not moved (yet), or did not move. */
+/**
+ * Splits a message into clauses at sentence ends, semicolons and comma-space,
+ * without splitting abbreviations such as "Rs." or "A/c no." or decimals.
+ */
+function clauses(body: string): string[] {
+  return body
+    .split(
+      /(?<!\b(?:rs|no|info|avl|bal|ltd|pvt|inr|a\/c|acct|txn|ref|dt|st|mr|ms|dr|cr|vpa))[.;!]\s+|,\s+/i,
+    )
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+/** Clauses about money that has not moved (yet), or did not move. */
 const NOT_POSTED_PATTERNS = [
   /\bwill\s+be\s+(?:auto[-\s]?)?(?:debited|deducted|charged|credited|paid|processed)\b/i,
-  /\b(?:is|are|was|amount|payment|bill|emi|dues?)\s+(?:now\s+)?due\b/i,
+  /\b(?:is|are|amount|payment|bill|emi|dues?)\s+(?:now\s+)?due\b/i,
   /\bdue\s+(?:on|by|date)\b/i,
   /\b(?:minimum|min\.?|total)\s+(?:amount\s+)?due\b/i,
-  /\b(?:has|have)\s+requested\b/i,
+  /\b(?:has|have)\s+(?:been\s+)?requested\b/i,
   /\brequested\s+(?:money|payment|by|from)\b/i,
   /\bcollect\s+request\b/i,
   /\bon\s+approval\b/i,
@@ -76,19 +89,39 @@ const NOT_POSTED_PATTERNS = [
   /\b(?:scheduled|upcoming)\s+(?:debit|payment|transaction|emi)\b/i,
 ]
 
-/** A payment towards a credit card is a transfer, not income. */
-function isCardBillPayment(body: string): boolean {
-  if (!/\b(?:credit\s+)?card\b/i.test(body)) return false
-  if (/\b(?:refund|cashback|reversal|reversed)\b/i.test(body)) return false
-  return (
-    /\bpayment\b[^.]*\b(?:received|credited)\b/i.test(body) ||
-    /\b(?:received|credited)\b[^.]*\btowards\b[^.]*\bcard\b/i.test(body) ||
-    /\b(?:received|credited)\b[^.]*\bpayment\b/i.test(body)
-  )
+const CARD_NOUN = String.raw`(?:your\s+)?(?:[A-Za-z]+\s+){0,4}?(?:credit\s+)?card\b`
+
+/**
+ * True when the clause reports a payment towards a credit card: the card is
+ * the thing being paid, so it is a transfer, not income or an expense.
+ */
+function isCardBillPaymentClause(clause: string): boolean {
+  if (/\b(?:refund|cashback|reversal|reversed)\b/i.test(clause)) return false
+  const patterns = [
+    // "Payment of Rs. 10,000.00 has been received on your HDFC Bank Credit Card XX5678"
+    new RegExp(
+      String.raw`\bpayment\b.*?\b(?:received|credited|posted)\s+(?:on|to|in|into|towards|against|for)\s+${CARD_NOUN}`,
+      'i',
+    ),
+    // "We have received payment of Rs 4,500 on your Card ending 4321"
+    new RegExp(
+      String.raw`\breceived\s+(?:your\s+)?payment\b.*?\b(?:on|to|towards|against|for)\s+${CARD_NOUN}`,
+      'i',
+    ),
+    // "Rs 10,000 paid towards your credit card XX5678 from A/c XX1234" (the debit leg)
+    new RegExp(
+      String.raw`\b(?:paid|payment|received|credited|transferred)\b.*?\btowards\s+${CARD_NOUN}`,
+      'i',
+    ),
+  ]
+  return patterns.some((pattern) => pattern.test(clause))
 }
 
+/** A merchant acknowledging your payment; the bank's own SMS reports the debit. */
+const MERCHANT_ACK_PATTERN = /\b(?:we\s+have\s+)?received\s+your\s+payment\b/i
+
 const DEBIT_WORDS =
-  /\b(?:debited|spent|paid|sent|withdrawn|deducted|charged|purchase|txn\s+of)\b/gi
+  /\b(?:debited|spent|paid|sent|withdrawn|withdrawal|deducted|charged|purchase|txn\s+of|done\s+at\s+(?:an\s+)?atm)\b/gi
 const CREDIT_WORDS = /\b(?:credited|refund(?:ed)?|received|deposited|cashback)\b/gi
 
 function firstIndex(pattern: RegExp, body: string): number {
@@ -102,19 +135,26 @@ interface AmountMatch {
   index: number
 }
 
-const CURRENCY_AMOUNT =
-  /(?<![A-Za-z])(?:INR|Rs\.?|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\b\.?|₹)/gi
+const NUMBER = String.raw`(\d[\d,]*(?:\.\d{1,2})?)(?!\.?\d)`
+const SCALE = String.raw`(?:\s*(lakhs?|lacs?|crores?))?`
+const CURRENCY_AMOUNT = new RegExp(
+  String.raw`(?<![A-Za-z])(?:INR|Rs\.?|₹)\s*${NUMBER}${SCALE}|${NUMBER}\s*(?:INR|Rs\b\.?|₹)` +
+    // Some banks omit the currency: "A/C X1234 debited by 120.0".
+    String.raw`|\b(?:debited|credited)\s+(?:by|for|with)\s+${NUMBER}`,
+  'gi',
+)
 /** Text right before an amount that marks it as a balance or limit, not the transaction. */
 const BALANCE_CONTEXT =
   /(?:\bbal(?:ance)?|\bavl|\bavail(?:able)?|\blimit|\blmt|\boutstanding|\bo\/s)[\s.:\-a-z]{0,20}$/i
 
-function toPaise(raw: string): Paise | null {
+function toPaise(raw: string, scale?: string): Paise | null {
   const clean = raw.replace(/,/g, '')
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(clean)
   if (!match?.[1]) return null
   const rupees = Number(match[1])
   const fraction = Number((match[2] ?? '').padEnd(2, '0'))
-  const paise = rupees * 100 + fraction
+  const multiplier = !scale ? 1 : /^cr/i.test(scale) ? 10_000_000 : 100_000
+  const paise = (rupees * 100 + fraction) * multiplier
   if (!Number.isSafeInteger(paise) || paise <= 0) return null
   return paise
 }
@@ -123,11 +163,11 @@ function findTransactionAmount(body: string, anchor: number): Paise | null {
   const candidates: AmountMatch[] = []
   CURRENCY_AMOUNT.lastIndex = 0
   for (const match of body.matchAll(CURRENCY_AMOUNT)) {
-    const raw = match[1] ?? match[2]
+    const raw = match[1] ?? match[3] ?? match[4]
     if (!raw) continue
     const before = body.slice(Math.max(0, match.index - 30), match.index)
     if (BALANCE_CONTEXT.test(before)) continue
-    const paise = toPaise(raw)
+    const paise = toPaise(raw, match[2])
     if (paise !== null) candidates.push({ paise, index: match.index })
   }
   if (candidates.length === 0) return null
@@ -136,28 +176,77 @@ function findTransactionAmount(body: string, anchor: number): Paise | null {
   return candidates[0]!.paise
 }
 
-const ACCOUNT_REFERENCE = /^(?:your\s+)?(?:a\/c|ac|acct|account|card|bank|xx|\*)/i
+const ACCOUNT_DIGITS =
+  /\b(?:a\/c|ac|acct|account|card|ending(?:\s+with)?)\s*(?:no\.?)?\s*(?:[*xX]+|\.{2,})?\s*(\d{3,4})\b|[*xX]{2,}(\d{3,4})\b|\.{2,}(\d{3,4})\b/gi
+
+/**
+ * The account the money left (expense) or arrived in (income). Loan account
+ * numbers are skipped; otherwise the first account mentioned is used.
+ */
+function findAccountDigits(body: string, kind: 'expense' | 'income'): string | null {
+  const found: { digits: string; before: string }[] = []
+  for (const match of body.matchAll(ACCOUNT_DIGITS)) {
+    const digits = match[1] ?? match[2] ?? match[3]
+    if (!digits) continue
+    const before = body.slice(Math.max(0, match.index - 25), match.index)
+    if (/\bloan\b[^,.]*$/i.test(before)) continue
+    found.push({ digits, before })
+  }
+  if (found.length === 0) return null
+  const preferred =
+    kind === 'expense'
+      ? found.find(({ before }) => /\bfrom\b[^,.]*$/i.test(before))
+      : found.find(({ before }) => /\b(?:to|in|into)\b[^,.]*$/i.test(before))
+  return (preferred ?? found[0]!).digits
+}
+
+/** Account, card or wallet references are never payees. */
+const ACCOUNT_WORDS =
+  /\b(?:a\/c|acct|account|card|wallet)\b|\bac\s*[*xX.]*\d{3,4}\b|^(?:your|bank|xx|\*)\b/i
+/** Words that are not payee names ("subject to clearing", "credited to you"). */
+const NON_PAYEE = /^(?:clearing|you|self|your|the|beneficiary|bank|merchant|ATM\s+id)$/i
 
 function cleanMerchant(value: string): string | null {
   const trimmed = value
     .trim()
     .replace(/^(?:vpa|upi(?:\s+id)?)\s+/i, '')
     .replace(/[\s.,-]+$/, '')
-  if (!trimmed || ACCOUNT_REFERENCE.test(trimmed)) return null
-  if (/^[\dxX*.\s]+$/.test(trimmed)) return null
+  if (!trimmed || ACCOUNT_WORDS.test(trimmed) || NON_PAYEE.test(trimmed)) return null
+  if (/^[\dxX*.\s:/-]+$/.test(trimmed)) return null
   return trimmed.slice(0, 120)
 }
 
+const UPI_CODES = /^(?:p2m|p2a|p2p|dr|cr|upi|imps|neft|rev|collect|pay|intent|mandate)$/i
+const MERCHANT_STOP =
+  /\s+(?:on|avail|avl|bal|ref\w*|upi|via|dated|for|to|from|at|using|by|thru|through|not|is|has|info|txn|-)\b.*$/i
+
+function findUpiPayee(body: string): string | null {
+  const start = body.search(/\bUPI\//i)
+  if (start < 0) return null
+  const segments = body.slice(start + 4).split('/')
+  for (const segment of segments) {
+    const candidate = segment.replace(MERCHANT_STOP, '').replace(/[.]\s.*$/, '')
+    if (!/^[A-Za-z]/.test(candidate.trim()) || UPI_CODES.test(candidate.trim())) continue
+    const merchant = cleanMerchant(candidate)
+    if (merchant) return merchant
+  }
+  return null
+}
+
 function findMerchant(body: string): string | null {
-  const upi =
-    /UPI\/[A-Za-z0-9]+\/([A-Za-z0-9\s._\-@&]+?)(?=\s+(?:on|avail|avl|bal|ref|via)\b|[.]\s|[.]?$)/i.exec(
+  const upi = findUpiPayee(body)
+  if (upi) return upi
+
+  // "NEFT Cr-CITI0000001-ACME CORP-..." names the remitter after the IFSC.
+  const transfer =
+    /\b(?:NEFT|IMPS|RTGS)\s*(?:Cr|Dr)?\s*-\s*[A-Z]{4}0[A-Z0-9]{6}\s*-\s*([^-]+?)\s*-/i.exec(
       body,
     )
-  const fromUpi = upi?.[1] ? cleanMerchant(upi[1]) : null
-  if (fromUpi) return fromUpi
+  const remitter = transfer?.[1] ? cleanMerchant(transfer[1]) : null
+  if (remitter) return remitter
 
   const general =
-    /\b(?:at|to|info:?|from|towards)\s+([A-Za-z0-9\s._\-@&]+?)(?=\s+(?:on|avail|avl|bal|ref|upi|via|dated|for)\b|[.]\s|[.]?$)/gi
+    /\b(?:at|to|info:?|from|towards)\s+([A-Za-z0-9\s._\-@&']+?)(?=\s+(?:on|avail|avl|bal|ref\w*|upi|via|dated|for|to|from|at|using|by|thru|through|not|is|has)\b|[.,;](?:\s|$)|$)/gi
   for (const match of body.matchAll(general)) {
     const merchant = match[1] ? cleanMerchant(match[1]) : null
     if (merchant) return merchant
@@ -166,7 +255,7 @@ function findMerchant(body: string): string | null {
 }
 
 const REFERENCE_PATTERN =
-  /\b(?:ref(?:erence)?|rrn|utr|txn\s*(?:id|ref|no))\b\.?\s*(?:no\.?|number|#)?\s*[:\-#]?\s*([A-Za-z0-9]*\d[A-Za-z0-9]*)/i
+  /\b(?:ref(?:erence)?(?:\s*no)?|rrn|utr|txn\s*(?:id|ref|no))\b\.?\s*(?:no\.?|number|#)?\s*[:\-#]?\s*([A-Za-z0-9]*\d[A-Za-z0-9]*)/i
 
 function findReference(body: string): string | null {
   const match = REFERENCE_PATTERN.exec(body)
@@ -175,13 +264,22 @@ function findReference(body: string): string | null {
 }
 
 export function parseFinancialSms(sms: RawSmsMessage): ParsedSmsTransaction | null {
-  const body = sms.body?.replace(/\s+/g, ' ').trim()
-  if (!body) return null
+  const original = sms.body?.replace(/\s+/g, ' ').trim()
+  if (!original) return null
 
-  if (OTP_PATTERN.test(body)) return null
-  if (PROMO_PATTERN.test(body) && !POSTED_WORD_PATTERN.test(body)) return null
-  if (NOT_POSTED_PATTERNS.some((pattern) => pattern.test(body))) return null
-  if (isCardBillPayment(body)) return null
+  if (OTP_PATTERN.test(original)) return null
+  if (PROMO_PATTERN.test(original) && !POSTED_WORD_PATTERN.test(original)) return null
+  if (MERCHANT_ACK_PATTERN.test(original)) return null
+
+  const parts = clauses(original)
+  if (parts.some(isCardBillPaymentClause)) return null
+  // Drop clauses about future, requested or failed payments; the rest may
+  // still report money that really moved ("EMI debited. Next EMI due on…").
+  const posted = parts.filter(
+    (clause) => !NOT_POSTED_PATTERNS.some((pattern) => pattern.test(clause)),
+  )
+  if (posted.length === 0) return null
+  const body = posted.join('. ')
 
   // Whichever kind of word appears first decides debit or credit.
   const debitAt = firstIndex(DEBIT_WORDS, body)
@@ -194,13 +292,6 @@ export function parseFinancialSms(sms: RawSmsMessage): ParsedSmsTransaction | nu
   const amountPaise = findTransactionAmount(body, anchor)
   if (amountPaise === null) return null
 
-  const accountMatch =
-    /(?:a\/c|acct|account|card|ending(?:\s+with)?)\s*(?:no\.?)?\s*(?:[*xX]+|\.{2,})?\s*(\d{4})\b/i.exec(
-      body,
-    ) ??
-    /[*xX]{2,}(\d{4})\b/.exec(body) ??
-    /\.{2,}(\d{4})\b/.exec(body)
-
   return {
     smsId: sms.id,
     fingerprint: smsFingerprint(sms),
@@ -208,8 +299,8 @@ export function parseFinancialSms(sms: RawSmsMessage): ParsedSmsTransaction | nu
     amountPaise,
     kind,
     merchant: findMerchant(body) ?? (sms.address || 'Unknown'),
-    rawAccountDigits: accountMatch?.[1] ?? null,
-    reference: findReference(body),
+    rawAccountDigits: findAccountDigits(body, kind),
+    reference: findReference(original),
   }
 }
 
@@ -278,34 +369,37 @@ export function matchSmsAccount(
 ): string | null {
   if (!digits) return null
   const active = accounts.filter((account) => !account.archived)
-  const byCard = active.filter(
-    (account) => account.creditCardDetails?.lastFour === digits,
+  // Banks show four digits, or three (ICICI "Acct XX123"): match the ending.
+  const byCard = active.filter((account) =>
+    account.creditCardDetails?.lastFour?.endsWith(digits),
   )
   if (byCard.length === 1) return byCard[0]!.id
   if (byCard.length > 1) return null
-  const standalone = new RegExp(`(?:^|\\D)${digits}(?:\\D|$)`)
+  const standalone = new RegExp(`(?:^|\\D)\\d{0,${4 - digits.length}}${digits}(?:\\D|$)`)
   const byName = active.filter(
     (account) => standalone.test(account.name) || standalone.test(account.institution),
   )
   return byName.length === 1 ? byName[0]!.id : null
 }
 
-function sameTransaction(
-  candidate: {
-    accountId: string | null
-    date: string
-    amountPaise: number
-    kind: string
-  },
-  other: { accountId: string | null; date: string; amountPaise: number; kind: string },
+/** The reference saved in an imported transaction's note ("Ref: 123456"). */
+function noteReference(note: string): string | null {
+  return /\bRef:\s*([A-Za-z0-9]+)/.exec(note)?.[1] ?? null
+}
+
+/** Differing references prove two records are different transactions. */
+function referencesConflict(left: string | null, right: string | null): boolean {
+  return left !== null && right !== null && left !== right
+}
+
+function sameAmountAndDay(
+  left: { date: string; amountPaise: number; kind: string },
+  right: { date: string; amountPaise: number; kind: string },
 ): boolean {
   return (
-    candidate.date === other.date &&
-    candidate.amountPaise === other.amountPaise &&
-    candidate.kind === other.kind &&
-    (candidate.accountId === null ||
-      other.accountId === null ||
-      candidate.accountId === other.accountId)
+    left.date === right.date &&
+    left.amountPaise === right.amountPaise &&
+    left.kind === right.kind
   )
 }
 
@@ -342,26 +436,31 @@ export function previewSmsTransactions(options: {
     let duplicateOfSmsId: string | null = null
 
     if (!matchedTransactionId) {
-      const earlier = previews.find(
-        (item) =>
-          item.fingerprint === parsed.fingerprint ||
-          (parsed.reference !== null && item.reference === parsed.reference) ||
-          sameTransaction(
-            { ...parsed, accountId: matchedAccountId },
-            { ...item, accountId: item.matchedAccountId },
-          ),
-      )
+      // A second SMS about the same transaction, e.g. from the bank and the
+      // UPI app. Debit and credit legs of a transfer share a UTR but differ
+      // in kind, so they are never repeats of each other.
+      const earlier = previews.find((item) => {
+        if (item.fingerprint === parsed.fingerprint) return true
+        if (!sameAmountAndDay(parsed, item)) return false
+        if (referencesConflict(parsed.reference, item.reference)) return false
+        if (parsed.reference !== null && parsed.reference === item.reference) return true
+        return (
+          matchedAccountId === null ||
+          item.matchedAccountId === null ||
+          matchedAccountId === item.matchedAccountId
+        )
+      })
       if (earlier) duplicateOfSmsId = earlier.smsId
     }
 
-    if (!matchedTransactionId && !duplicateOfSmsId) {
+    // Only an SMS whose account is known can match a recorded transaction.
+    if (!matchedTransactionId && !duplicateOfSmsId && matchedAccountId !== null) {
       const existing = existingTransactions.find(
         (transaction) =>
           !consumed.has(transaction.id) &&
-          sameTransaction(
-            { ...parsed, accountId: matchedAccountId },
-            { ...transaction, accountId: transaction.accountId },
-          ),
+          transaction.accountId === matchedAccountId &&
+          sameAmountAndDay(parsed, transaction) &&
+          !referencesConflict(parsed.reference, noteReference(transaction.note)),
       )
       if (existing) {
         matchedTransactionId = existing.id

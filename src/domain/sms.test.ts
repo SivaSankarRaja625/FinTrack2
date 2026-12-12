@@ -411,3 +411,277 @@ describe('parseFinancialSms: card purchases still count', () => {
     expect(result?.amountPaise).toBe(64_000)
   })
 })
+
+describe('independent review cases', () => {
+  const parse = (body: string) => parseFinancialSms(sms(body))
+
+  it.each([
+    'Payment of Rs. 10,000.00 has been received on your HDFC Bank Credit Card XX5678. Thank you.',
+    'Payment of INR 10000.00 received on your Axis Bank Credit Card XX5678',
+    'Your payment of INR 10,000.00 has been credited to your ICICI Bank Credit Card XX9012.',
+    'Rs 10,000 paid towards your credit card XX5678 from A/c XX1234 on 11-12-26.',
+    'We have received your payment of Rs 799 for order 4432. Team Myntra',
+  ])(
+    'treats credit-card bill payments and merchant receipts as not importable: %s',
+    (body) => {
+      expect(parse(body)).toBeNull()
+    },
+  )
+
+  it('keeps an EMI that was debited even when the next due date is mentioned', () => {
+    const result = parse(
+      'EMI of Rs 5,000 for loan a/c XX7890 has been debited from your a/c XX1234 on 05-12-26. Next EMI is due on 05-01-27',
+    )
+    expect(result?.kind).toBe('expense')
+    expect(result?.amountPaise).toBe(500_000)
+    expect(result?.rawAccountDigits).toBe('1234')
+  })
+
+  it('keeps an EMI deduction that mentions the next due date', () => {
+    expect(
+      parse('EMI of Rs 2,500 deducted from A/c XX1234. Next due date 05-01-27')
+        ?.amountPaise,
+    ).toBe(250_000)
+  })
+
+  it('keeps a credit when the message also mentions a card bill due', () => {
+    const result = parse(
+      'INR 5,000 credited to A/c XX1234 by NEFT from RENT. Your credit card bill is due on 15-12-26',
+    )
+    expect(result?.kind).toBe('income')
+    expect(result?.amountPaise).toBe(500_000)
+  })
+
+  it('keeps a card spend that reports the total due', () => {
+    const result = parse(
+      'Rs 500 spent on Credit Card XX5678 at ZOMATO. Total due Rs 12,000',
+    )
+    expect(result?.kind).toBe('expense')
+    expect(result?.amountPaise).toBe(50_000)
+    expect(result?.merchant).toBe('ZOMATO')
+  })
+
+  it('keeps a salary credit that mentions payment and a debit card elsewhere', () => {
+    const result = parse(
+      'Your a/c XX1234 is credited with INR 80,000 on 01-12-26. Salary payment received from ACME. Use your debit card for offers.',
+    )
+    expect(result?.kind).toBe('income')
+    expect(result?.amountPaise).toBe(8_000_000)
+  })
+
+  it('keeps a debit when an earlier declined attempt is mentioned', () => {
+    expect(
+      parse(
+        'Rs 500 debited from A/c XX1234 to SWIGGY. Earlier txn declined has been retried successfully',
+      )?.amountPaise,
+    ).toBe(50_000)
+  })
+
+  it('keeps a bill paid by card', () => {
+    const result = parse(
+      'Your Airtel bill payment of Rs 499 received… Paid via HDFC Bank Card XX5678',
+    )
+    expect(result).not.toBeNull()
+    expect(result?.rawAccountDigits).toBe('5678')
+  })
+
+  it('reads Kotak "AC X1234" and ICICI three-digit account numbers', () => {
+    const kotak = parse(
+      'Sent Rs.300.00 from Kotak Bank AC X1234 to zomato@paytm on 11-12-26',
+    )
+    expect(kotak?.rawAccountDigits).toBe('1234')
+    expect(kotak?.merchant).toBe('zomato@paytm')
+    expect(
+      parse('ICICI Bank Acct XX123 debited for Rs 240.00 on 11-Dec-26; AMAZON credited.')
+        ?.rawAccountDigits,
+    ).toBe('123')
+  })
+
+  it('reads the payee from multi-segment Axis UPI details', () => {
+    expect(
+      parse(
+        'INR 250.00 debited A/c no. XX1234 11-12-26 10:15:01 UPI/P2M/634512345678/SWIGGY Not you? SMS BLOCKUPI Cust ID to 919951860002 Axis Bank',
+      )?.merchant,
+    ).toBe('SWIGGY')
+  })
+
+  it('reads the remitter of an NEFT salary credit', () => {
+    expect(
+      parse(
+        'Update! INR 80,000.00 deposited in HDFC Bank A/c XX1234 on 01-DEC-26 for NEFT Cr-CITI0000001-ACME CORP-ACME SALARY-CITIN26123456. Avl bal INR 1,20,000.00. Cheque deposits in A/C are subject to clearing',
+      )?.merchant,
+    ).toBe('ACME CORP')
+  })
+
+  it('reads the payee instead of the card in refund and card-spend messages', () => {
+    expect(
+      parse(
+        'Refund of Rs 250.00 credited to your HDFC Bank Card ending 5678 from AMAZON.',
+      )?.merchant,
+    ).toBe('AMAZON')
+    expect(
+      parse('Rs 1,240.00 spent at IRCTC using your SBI Card ending 4321 on 11-12-26.')
+        ?.merchant,
+    ).toBe('IRCTC')
+  })
+
+  it('scales lakh and crore amounts and rejects amounts with three decimals', () => {
+    expect(parse('Rs 1.5 lakh credited to A/c XX1234')?.amountPaise).toBe(15_000_000)
+    expect(parse('Rs.100.505 debited from A/c XX1234')).toBeNull()
+  })
+
+  it('reads SBI UPI debits without a currency marker', () => {
+    const result = parse(
+      'Dear UPI user A/C X1234 debited by 120.0 on date 11Dec26 trf to ZOMATO Refno 634512345678. If not u? call 1800111109',
+    )
+    expect(result?.amountPaise).toBe(12_000)
+    expect(result?.merchant).toBe('ZOMATO')
+    expect(result?.reference).toBe('634512345678')
+  })
+
+  it('reads SBI ATM withdrawals', () => {
+    const result = parse(
+      'Dear Customer, transaction number 1234 for Rs.2000 by SBI Debit Card X5678 done at ATM on 11Dec26.',
+    )
+    expect(result?.kind).toBe('expense')
+    expect(result?.amountPaise).toBe(200_000)
+    expect(result?.rawAccountDigits).toBe('5678')
+  })
+})
+
+describe('independent review cases: matching and duplicates', () => {
+  const base = {
+    includeInNetWorth: true,
+    archived: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  }
+  const accounts: Account[] = [
+    {
+      ...base,
+      id: 'a1234',
+      name: 'HDFC 1234',
+      institution: 'HDFC',
+      type: 'savings',
+      openingBalancePaise: 0,
+    },
+    {
+      ...base,
+      id: 'a9999',
+      name: 'SBI 9999',
+      institution: 'SBI',
+      type: 'savings',
+      openingBalancePaise: 0,
+    },
+    {
+      ...base,
+      id: 'icici',
+      name: 'ICICI 0123',
+      institution: 'ICICI',
+      type: 'savings',
+      openingBalancePaise: 0,
+    },
+  ]
+  const at = (time: string) => new Date(`2026-12-11T${time}`).getTime()
+  const existing = (overrides: Partial<Transaction>): Transaction => ({
+    id: 'existing',
+    accountId: 'a1234',
+    destinationAccountId: null,
+    categoryId: null,
+    kind: 'expense',
+    amountPaise: 20_000,
+    date: '2026-12-11',
+    description: 'x',
+    note: '',
+    tags: [],
+    cleared: true,
+    splits: [],
+    recurringRuleId: null,
+    importBatchId: null,
+    createdAt: '2026-12-11T00:00:00Z',
+    updatedAt: '2026-12-11T00:00:00Z',
+    ...overrides,
+  })
+
+  it('does not flag the credit leg of a self-transfer that shares a UTR', () => {
+    const previews = previewSmsTransactions({
+      messages: [
+        sms('Rs 5,000 debited from A/c XX1234 to SELF. UTR 998877665544', {
+          id: 'd',
+          dateMs: at('10:00:00'),
+        }),
+        sms('Rs 5,000 credited to A/c XX9999 from SELF. UTR 998877665544', {
+          id: 'c',
+          dateMs: at('10:00:05'),
+        }),
+      ],
+      accounts,
+      categories: [],
+      existingTransactions: [],
+    })
+    expect(previews.map((p) => p.duplicate)).toEqual([false, false])
+  })
+
+  it('does not flag same-amount purchases with different references', () => {
+    const previews = previewSmsTransactions({
+      messages: [
+        sms('Rs 200 debited from A/c XX1234 at CAFE. Ref 111111', {
+          id: 'x',
+          dateMs: at('10:00:00'),
+        }),
+        sms('Rs 200 debited from A/c XX1234 at CAFE. Ref 222222', {
+          id: 'y',
+          dateMs: at('18:00:00'),
+        }),
+      ],
+      accounts,
+      categories: [],
+      existingTransactions: [],
+    })
+    expect(previews.map((p) => p.duplicate)).toEqual([false, false])
+  })
+
+  it('never marks an unassigned SMS as recorded on another account', () => {
+    const [preview] = previewSmsTransactions({
+      messages: [sms('Rs 70 debited from A/c XX4321 at TEA', { id: 'u' })],
+      accounts,
+      categories: [],
+      existingTransactions: [existing({ amountPaise: 7_000, accountId: 'a9999' })],
+    })
+    expect(preview?.matchedAccountId).toBeNull()
+    expect(preview?.duplicate).toBe(false)
+  })
+
+  it('does not match a recorded transaction whose saved reference differs', () => {
+    const [preview] = previewSmsTransactions({
+      messages: [sms('Rs 200 debited from A/c XX1234 at CAFE. Ref 222222')],
+      accounts,
+      categories: [],
+      existingTransactions: [existing({ note: 'Ref: 111111' })],
+    })
+    expect(preview?.duplicate).toBe(false)
+  })
+
+  it('matches ICICI three-digit account numbers to the account ending in them', () => {
+    const [preview] = previewSmsTransactions({
+      messages: [
+        sms('ICICI Bank Acct XX123 debited for Rs 240.00 on 11-Dec-26; AMAZON credited.'),
+      ],
+      accounts,
+      categories: [],
+      existingTransactions: [],
+    })
+    expect(preview?.matchedAccountId).toBe('icici')
+  })
+
+  it('flags the second copy of an identical SMS', () => {
+    const message = sms('Rs 300 debited from A/c XX1234 at SWIGGY')
+    const previews = previewSmsTransactions({
+      messages: [message, { ...message, id: 'copy' }],
+      accounts,
+      categories: [],
+      existingTransactions: [],
+    })
+    expect(previews.map((p) => p.duplicate)).toEqual([false, true])
+  })
+})

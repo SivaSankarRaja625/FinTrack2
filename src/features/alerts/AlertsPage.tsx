@@ -8,6 +8,7 @@ import { paiseToRupees, rupeesToPaise } from '../../domain/money'
 import type { AlertRuleType, AppSettings, FinanceAlert } from '../../domain/types'
 import { Icon } from '../../ui/Icon'
 import { EmptyState, PageHeader } from '../../ui/Page'
+import { getSmsCapability } from '../../platform/sms'
 import { useToast } from '../../ui/Toast'
 
 const alertRules: Array<{
@@ -130,6 +131,7 @@ export function AlertsPage() {
     syncNotifications,
   } = useFinance()
   const { notify } = useToast()
+  const smsAvailable = getSmsCapability().available
   const navigate = useNavigate()
   const [tab, setTab] = useState<'active' | 'history' | 'settings'>('active')
   const settings = data.settings[0] ?? null
@@ -443,28 +445,34 @@ export function AlertsPage() {
                   }
                 />
               </label>
-              <label className="switch-row field-span">
-                <input
-                  type="checkbox"
-                  checked={settings.smsExpenseReminderEnabled ?? true}
-                  onChange={(event) =>
-                    void updateSettings({
-                      smsExpenseReminderEnabled: event.target.checked,
-                    })
-                  }
-                />
-                <span>Daily SMS expense reminder</span>
-              </label>
-              {(settings.smsExpenseReminderEnabled ?? true) ? (
+              {smsAvailable ? (
+                <label className="switch-row field-span">
+                  <input
+                    type="checkbox"
+                    checked={settings.smsExpenseReminderEnabled ?? true}
+                    onChange={(event) =>
+                      void updateSettings({
+                        smsExpenseReminderEnabled: event.target.checked,
+                      })
+                    }
+                  />
+                  <span>Daily SMS expense reminder</span>
+                </label>
+              ) : null}
+              {smsAvailable && (settings.smsExpenseReminderEnabled ?? true) ? (
                 <label className="field">
                   <span>Daily reminder time</span>
                   <input
                     className="input"
                     type="time"
                     value={settings.smsExpenseReminderTime ?? '21:00'}
-                    onChange={(event) =>
-                      void updateSettings({ smsExpenseReminderTime: event.target.value })
-                    }
+                    onChange={(event) => {
+                      // A cleared time field is ignored rather than saved.
+                      if (/^\d{2}:\d{2}$/u.test(event.target.value))
+                        void updateSettings({
+                          smsExpenseReminderTime: event.target.value,
+                        })
+                    }}
                   />
                 </label>
               ) : null}

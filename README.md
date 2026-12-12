@@ -16,6 +16,9 @@ to an account only when its last four digits identify exactly one account; other
 choose the account before importing. Repeat SMS for the same transaction and messages
 already imported are flagged. A long timeframe may hold more messages than one scan
 reads; the dialog says when older messages were left out.
+An optional daily reminder (Alerts → Settings, with Android reminders on) notifies
+at the time you choose; tapping it opens the SMS scan. A reminder whose time has
+passed is not sent late.
 Under **Resilience** in More, designate emergency bank cash and separately
 identify accessible, user-verified deposits or liquid/overnight funds as
 second-line reserves. Overdrafts, goal-linked money, locked funds and stale

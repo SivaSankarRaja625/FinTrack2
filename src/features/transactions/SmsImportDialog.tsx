@@ -249,6 +249,15 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
           </div>
         ) : null}
 
+        {scanned && !loading && truncated ? (
+          <div className="notice notice-warning" role="status">
+            <p>
+              This timeframe holds more messages than can be read at once, so only the
+              newest were scanned. Choose a shorter range to include older messages.
+            </p>
+          </div>
+        ) : null}
+
         {loading ? (
           <p className="muted" role="status">
             Scanning SMS inbox...
@@ -272,14 +281,6 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
           </div>
         ) : (
           <div className="stack">
-            {truncated ? (
-              <div className="notice notice-warning" role="status">
-                <p>
-                  This timeframe holds more messages than can be read at once, so only the
-                  newest were scanned. Choose a shorter range to include older messages.
-                </p>
-              </div>
-            ) : null}
             {unassignedCount > 0 ? (
               <div className="notice notice-info" role="status">
                 <p>
@@ -326,7 +327,7 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
                 <tbody>
                   {candidates.map((candidate, idx) => (
                     <tr
-                      key={candidate.fingerprint}
+                      key={`${candidate.smsId}:${candidate.fingerprint}`}
                       className={candidate.duplicate ? 'row-duplicate' : ''}
                     >
                       <td>

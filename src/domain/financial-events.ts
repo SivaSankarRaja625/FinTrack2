@@ -635,6 +635,7 @@ export function applyFinancialCommand(
           ? command.sourceId
           : (original?.recurringRuleId ?? null),
       importBatchId: original?.importBatchId ?? null,
+      ...(original?.smsFingerprint ? { smsFingerprint: original.smsFingerprint } : {}),
       financialEventId: command.id,
       financialOriginId: command.id,
       ...(reimbursementOf ? { reimbursementOf } : {}),
@@ -646,6 +647,7 @@ export function applyFinancialCommand(
       additions.push({
         ...primary,
         id: `${command.id}-interest`,
+        smsFingerprint: undefined,
         kind: 'income',
         amountPaise: extraIncome,
         categoryId: null,

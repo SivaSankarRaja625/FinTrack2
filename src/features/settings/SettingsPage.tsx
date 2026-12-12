@@ -19,6 +19,7 @@ import { getSystemBackupCapability } from '../../platform/system-backup'
 import { ConfirmDialog, Dialog } from '../../ui/Dialog'
 import { Icon } from '../../ui/Icon'
 import { PageHeader } from '../../ui/Page'
+import { getSmsCapability } from '../../platform/sms'
 import { useToast } from '../../ui/Toast'
 import { ScrollableTable } from '../../ui/ScrollableTable'
 
@@ -54,6 +55,7 @@ export function SettingsPage() {
   } = useFinance()
   const { changePin, wipe, lock } = useSecurity()
   const { notify } = useToast()
+  const smsAvailable = getSmsCapability().available
   const settings = data.settings[0]!
   const profile = data.profiles[0]!
   const backupCapability = getSystemBackupCapability()
@@ -604,45 +606,49 @@ export function SettingsPage() {
                 </div>
               </section>
 
-              <section className="card">
-                <header className="card-header">
-                  <div>
-                    <h2>Daily expense reminder</h2>
-                    <p className="muted">
-                      Prompt to review transactions and scan SMS messages each evening.
-                    </p>
-                  </div>
-                </header>
-                <div className="settings-form">
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={settings.smsExpenseReminderEnabled ?? true}
-                      onChange={(event) =>
-                        void saveSettings({
-                          smsExpenseReminderEnabled: event.target.checked,
-                        })
-                      }
-                    />
-                    <span>Remind daily to review and scan expenses</span>
-                  </label>
-                  {(settings.smsExpenseReminderEnabled ?? true) ? (
-                    <label className="field">
-                      <span>Reminder time</span>
+              {smsAvailable ? (
+                <section className="card">
+                  <header className="card-header">
+                    <div>
+                      <h2>Daily expense reminder</h2>
+                      <p className="muted">
+                        Prompt to review transactions and scan SMS messages each evening.
+                      </p>
+                    </div>
+                  </header>
+                  <div className="settings-form">
+                    <label className="check-row">
                       <input
-                        className="input"
-                        type="time"
-                        value={settings.smsExpenseReminderTime ?? '21:00'}
+                        type="checkbox"
+                        checked={settings.smsExpenseReminderEnabled ?? true}
                         onChange={(event) =>
                           void saveSettings({
-                            smsExpenseReminderTime: event.target.value,
+                            smsExpenseReminderEnabled: event.target.checked,
                           })
                         }
                       />
+                      <span>Remind daily to review and scan expenses</span>
                     </label>
-                  ) : null}
-                </div>
-              </section>
+                    {(settings.smsExpenseReminderEnabled ?? true) ? (
+                      <label className="field">
+                        <span>Reminder time</span>
+                        <input
+                          className="input"
+                          type="time"
+                          value={settings.smsExpenseReminderTime ?? '21:00'}
+                          onChange={(event) => {
+                            // A cleared time field is ignored rather than saved.
+                            if (/^\d{2}:\d{2}$/u.test(event.target.value))
+                              void saveSettings({
+                                smsExpenseReminderTime: event.target.value,
+                              })
+                          }}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                </section>
+              ) : null}
             </>
           ) : null}
 

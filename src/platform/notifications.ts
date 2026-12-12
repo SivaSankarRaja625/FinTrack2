@@ -99,7 +99,7 @@ export async function syncLocalNotifications(
   const notifications = planned.map((item) => {
     return {
       title: item.title,
-      body: 'Open FinTrack to review the recorded due date.',
+      body: item.notificationBody ?? 'Open FinTrack to review the recorded due date.',
       id: notificationId(`${item.key}:${item.stage}`),
       channelId: 'finance-reminders',
       isExactNotification: false,
@@ -136,5 +136,37 @@ export async function syncLocalNotifications(
             .map((item) => item.key),
         }
       : {}),
+  }
+}
+
+/** Only in-app paths such as "/transactions?action=scan-sms" are followed. */
+export function isInAppRoute(route: unknown): route is string {
+  return typeof route === 'string' && /^\/(?![/\\])/u.test(route)
+}
+
+/**
+ * Calls `open` with the in-app route of a FinTrack reminder the user taps.
+ * Android keeps a tap that happened before this listener existed (for
+ * example while the app was locked) and delivers it once the listener is added.
+ */
+export function onReminderOpened(open: (route: string) => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => undefined
+  let disposed = false
+  let remove: (() => Promise<void>) | null = null
+  void LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+    const extra = action.notification.extra as {
+      source?: unknown
+      route?: unknown
+    } | null
+    if (extra?.source === 'finapp' && isInAppRoute(extra.route)) open(extra.route)
+  })
+    .then((handle) => {
+      if (disposed) void handle.remove()
+      else remove = () => handle.remove()
+    })
+    .catch(() => undefined)
+  return () => {
+    disposed = true
+    if (remove) void remove()
   }
 }
