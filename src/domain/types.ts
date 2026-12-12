@@ -176,6 +176,8 @@ export interface Transaction extends BaseEntity {
   financialEventId?: EntityId | undefined
   financialOriginId?: EntityId | undefined
   reimbursementOf?: EntityId | undefined
+  /** Set on SMS imports so a later scan can recognise the same message. */
+  smsFingerprint?: string | undefined
 }
 
 export type RecurrenceFrequency =

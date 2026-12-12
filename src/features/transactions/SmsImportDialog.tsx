@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 
 import { useFinance } from '../../app/FinanceContext'
 import { createImportBatch } from '../../domain/csv'
+import { addIsoDays, isIsoDate, todayIso } from '../../domain/dates'
 import { entityTimestamps, newId, nowIso } from '../../domain/id'
 import { formatMoney } from '../../domain/money'
-import {
-  previewSmsTransactions,
-  type SmsCandidatePreview,
-} from '../../domain/sms'
+import { previewSmsTransactions, type SmsCandidatePreview } from '../../domain/sms'
 import type { ImportBatch, Transaction } from '../../domain/types'
 import { fetchInboxSms, requestSmsPermission } from '../../platform/sms'
 import { Dialog } from '../../ui/Dialog'
@@ -21,92 +19,107 @@ interface CandidateRow extends SmsCandidatePreview {
   selectedCategoryId: string
 }
 
+type ScanPreset = '1d' | '3d' | '7d' | 'custom'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function scanRange(
+  preset: ScanPreset,
+  customFrom: string,
+  customTo: string,
+): { sinceMs: number; untilMs?: number } | string {
+  if (preset === '1d') return { sinceMs: Date.now() - DAY_MS }
+  if (preset === '3d') return { sinceMs: Date.now() - 3 * DAY_MS }
+  if (preset === '7d') return { sinceMs: Date.now() - 7 * DAY_MS }
+  if (!isIsoDate(customFrom) || !isIsoDate(customTo))
+    return 'Choose valid start and end dates.'
+  if (customTo < customFrom) return 'End date must be on or after the start date.'
+  return {
+    sinceMs: new Date(`${customFrom}T00:00:00`).getTime(),
+    untilMs: new Date(`${customTo}T23:59:59.999`).getTime(),
+  }
+}
+
 export function SmsImportDialog({ onClose }: { onClose: () => void }) {
   const { data, commitImport } = useFinance()
   const { notify } = useToast()
 
-  const [preset, setPreset] = useState<'1d' | '3d' | '7d' | 'custom'>('1d')
-  const [customFrom, setCustomFrom] = useState(() => {
-    const d = new Date()
-    d.setDate(d.getDate() - 1)
-    return d.toISOString().split('T')[0]
-  })
-  const [customTo, setCustomTo] = useState(() => new Date().toISOString().split('T')[0])
+  const [preset, setPreset] = useState<ScanPreset | null>(null)
+  const [customFrom, setCustomFrom] = useState(() => addIsoDays(todayIso(), -1))
+  const [customTo, setCustomTo] = useState(() => todayIso())
 
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [scanned, setScanned] = useState(false)
+  const [truncated, setTruncated] = useState(false)
   const [permissionDenied, setPermissionDenied] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [candidates, setCandidates] = useState<CandidateRow[]>([])
 
-  const defaultAccountId = useMemo(
-    () => data.accounts.find((a) => !a.archived)?.id ?? '',
-    [data.accounts],
-  )
+  const activeAccounts = data.accounts.filter((a) => !a.archived)
+  const customRange =
+    preset === 'custom' ? scanRange('custom', customFrom, customTo) : null
+  const rangeError = typeof customRange === 'string' ? customRange : ''
 
-  const scan = useCallback(async () => {
+  // Runs only from a user action, so the permission prompt and the scan never
+  // restart while the user is reviewing candidates.
+  const scan = async (nextPreset: ScanPreset) => {
+    setPreset(nextPreset)
+    const range = scanRange(nextPreset, customFrom, customTo)
+    if (typeof range === 'string') return
+
     setLoading(true)
     setPermissionDenied(false)
-
-    const granted = await requestSmsPermission()
-    if (!granted) {
-      setPermissionDenied(true)
-      setLoading(false)
-      return
-    }
-
-    let sinceMs: number
-    let untilMs: number | undefined
-
-    if (preset === '1d') {
-      sinceMs = Date.now() - 24 * 60 * 60 * 1000
-    } else if (preset === '3d') {
-      sinceMs = Date.now() - 3 * 24 * 60 * 60 * 1000
-    } else if (preset === '7d') {
-      sinceMs = Date.now() - 7 * 24 * 60 * 60 * 1000
-    } else {
-      sinceMs = new Date(`${customFrom}T00:00:00`).getTime()
-      untilMs = new Date(`${customTo}T23:59:59.999`).getTime()
-    }
-
+    setScanned(false)
+    setCandidates([])
     try {
-      const messages = await fetchInboxSms(
-        untilMs !== undefined ? { sinceMs, untilMs } : { sinceMs },
-      )
+      const granted = await requestSmsPermission()
+      if (!granted) {
+        setPermissionDenied(true)
+        return
+      }
+      const result = await fetchInboxSms(range)
       const previews = previewSmsTransactions({
-        messages,
+        messages: result.messages,
         accounts: data.accounts,
         categories: data.categories,
         existingTransactions: data.transactions,
       })
-
+      setTruncated(result.truncated)
       setCandidates(
         previews.map((item) => ({
           ...item,
-          selected: !item.duplicate,
-          selectedAccountId: item.matchedAccountId ?? defaultAccountId,
+          selected: !item.duplicate && item.matchedAccountId !== null,
+          selectedAccountId: item.matchedAccountId ?? '',
           selectedCategoryId: item.suggestedCategoryId ?? '',
         })),
       )
+      setScanned(true)
     } catch {
       notify('Failed to read SMS messages from device inbox', 'error')
     } finally {
       setLoading(false)
     }
-  }, [customFrom, customTo, data.accounts, data.categories, data.transactions, defaultAccountId, notify, preset])
+  }
 
-  useEffect(() => {
-    void scan()
-  }, [scan])
+  const importable = (c: CandidateRow) => c.selected && c.selectedAccountId !== ''
+  const selectedCount = candidates.filter(importable).length
+  const duplicateCount = candidates.filter((c) => c.duplicate).length
+  const unassignedCount = candidates.filter((c) => c.selectedAccountId === '').length
 
-  const selectedCount = candidates.filter((c) => c.selected).length
+  const updateCandidate = (index: number, patch: Partial<CandidateRow>) => {
+    setCandidates((prev) => prev.map((c, i) => (i === index ? { ...c, ...patch } : c)))
+  }
 
   const handleToggleAll = () => {
-    const allSelected = candidates.every((c) => c.selected)
-    setCandidates((prev) => prev.map((c) => ({ ...c, selected: !allSelected })))
+    const assignable = candidates.filter((c) => c.selectedAccountId !== '')
+    const allSelected = assignable.length > 0 && assignable.every((c) => c.selected)
+    setCandidates((prev) =>
+      prev.map((c) => ({ ...c, selected: c.selectedAccountId !== '' && !allSelected })),
+    )
   }
 
   const handleCommit = async () => {
-    const selected = candidates.filter((c) => c.selected)
+    const selected = candidates.filter(importable)
     if (selected.length === 0) return
 
     setSubmitting(true)
@@ -121,23 +134,19 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
       kind: c.kind,
       amountPaise: c.amountPaise,
       date: c.date,
-      description: c.merchant || 'Expense',
+      description: c.merchant || (c.kind === 'income' ? 'Income' : 'Expense'),
       note: c.reference ? `Ref: ${c.reference}` : '',
       tags: ['sms-import'],
       cleared: true,
       splits: [],
       recurringRuleId: null,
       importBatchId: batchId,
+      smsFingerprint: c.fingerprint,
       ...entityTimestamps(),
     }))
 
     const batch: ImportBatch = {
-      ...createImportBatch(
-        'SMS inbox import',
-        transactions,
-        candidates.filter((c) => c.duplicate).length,
-        now,
-      ),
+      ...createImportBatch('SMS inbox import', transactions, duplicateCount, now),
       id: batchId,
     }
 
@@ -155,100 +164,150 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const presets: { id: Exclude<ScanPreset, 'custom'>; label: string }[] = [
+    { id: '1d', label: 'Last 24 hours' },
+    { id: '3d', label: 'Last 3 days' },
+    { id: '7d', label: 'Last 7 days' },
+  ]
+
   return (
     <Dialog
       open
-      title="Scan SMS expenses"
-      description="Review candidate expenses parsed from your SMS inbox."
+      title="Scan SMS transactions"
+      description="Review debits and credits parsed from your SMS inbox before importing them."
       onClose={onClose}
     >
       <div className="stack form-stack">
-        <div className="cluster" style={{ justifyContent: 'space-between' }}>
-          <div className="field">
-            <span>Scan timeframe</span>
-            <div className="cluster">
+        <div className="field">
+          <span>Scan timeframe</span>
+          <div className="cluster">
+            {presets.map((item) => (
               <button
+                key={item.id}
                 type="button"
-                className={`button ${preset === '1d' ? 'button-primary' : 'button-secondary'}`}
-                onClick={() => setPreset('1d')}
+                className={`button ${preset === item.id ? 'button-primary' : 'button-secondary'}`}
+                disabled={loading || submitting}
+                onClick={() => void scan(item.id)}
               >
-                Last 24 hours
+                {item.label}
               </button>
-              <button
-                type="button"
-                className={`button ${preset === '3d' ? 'button-primary' : 'button-secondary'}`}
-                onClick={() => setPreset('3d')}
-              >
-                Last 3 days
-              </button>
-              <button
-                type="button"
-                className={`button ${preset === '7d' ? 'button-primary' : 'button-secondary'}`}
-                onClick={() => setPreset('7d')}
-              >
-                Last 7 days
-              </button>
-              <button
-                type="button"
-                className={`button ${preset === 'custom' ? 'button-primary' : 'button-secondary'}`}
-                onClick={() => setPreset('custom')}
-              >
-                Custom
-              </button>
-            </div>
+            ))}
+            <button
+              type="button"
+              className={`button ${preset === 'custom' ? 'button-primary' : 'button-secondary'}`}
+              disabled={loading || submitting}
+              onClick={() => {
+                setPreset('custom')
+                setScanned(false)
+                setCandidates([])
+              }}
+            >
+              Custom
+            </button>
           </div>
         </div>
 
         {preset === 'custom' ? (
-          <div className="form-grid">
-            <label className="field">
-              <span>From date</span>
-              <input
-                type="date"
-                className="input"
-                value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>To date</span>
-              <input
-                type="date"
-                className="input"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-              />
-            </label>
+          <div className="stack">
+            <div className="form-grid">
+              <label className="field">
+                <span>From date</span>
+                <input
+                  type="date"
+                  className="input"
+                  value={customFrom}
+                  max={todayIso()}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>To date</span>
+                <input
+                  type="date"
+                  className="input"
+                  value={customTo}
+                  max={todayIso()}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                />
+              </label>
+            </div>
+            {rangeError ? (
+              <p className="field-error" role="alert">
+                {rangeError}
+              </p>
+            ) : null}
+            <div className="cluster">
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={loading || submitting || rangeError !== ''}
+                onClick={() => void scan('custom')}
+              >
+                Scan these dates
+              </button>
+            </div>
           </div>
         ) : null}
 
         {loading ? (
-          <p className="muted">Scanning SMS inbox...</p>
+          <p className="muted" role="status">
+            Scanning SMS inbox...
+          </p>
         ) : permissionDenied ? (
           <div className="notice notice-danger" role="alert">
             <p>
-              Permission to read SMS was denied. Please grant the SMS permission in Android
-              settings to scan expenses.
+              Permission to read SMS was denied. Please grant the SMS permission in
+              Android settings to scan transactions.
             </p>
           </div>
+        ) : !scanned ? (
+          preset === 'custom' ? null : (
+            <p className="muted">Choose a timeframe to scan your SMS inbox.</p>
+          )
         ) : candidates.length === 0 ? (
           <div className="card card-body">
-            <p className="muted">No financial debit or credit SMS found in this timeframe.</p>
+            <p className="muted">
+              No financial debit or credit SMS found in this timeframe.
+            </p>
           </div>
         ) : (
           <div className="stack">
-            <div className="cluster" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            {truncated ? (
+              <div className="notice notice-warning" role="status">
+                <p>
+                  This timeframe holds more messages than can be read at once, so only the
+                  newest were scanned. Choose a shorter range to include older messages.
+                </p>
+              </div>
+            ) : null}
+            {unassignedCount > 0 ? (
+              <div className="notice notice-info" role="status">
+                <p>
+                  {unassignedCount} message{unassignedCount === 1 ? '' : 's'} did not
+                  match a single account. Choose an account to import{' '}
+                  {unassignedCount === 1 ? 'it' : 'them'}.
+                </p>
+              </div>
+            ) : null}
+            <div
+              className="cluster"
+              style={{ justifyContent: 'space-between', alignItems: 'center' }}
+            >
               <p className="muted">
                 Found {candidates.length} message{candidates.length === 1 ? '' : 's'} (
-                {candidates.filter((c) => c.duplicate).length} potential duplicate
-                {candidates.filter((c) => c.duplicate).length === 1 ? '' : 's'})
+                {duplicateCount} potential duplicate{duplicateCount === 1 ? '' : 's'})
               </p>
               <button
                 type="button"
                 className="button button-secondary button-small"
                 onClick={handleToggleAll}
               >
-                {candidates.every((c) => c.selected) ? 'Deselect all' : 'Select all'}
+                {candidates.some((c) => c.selectedAccountId !== '') &&
+                candidates
+                  .filter((c) => c.selectedAccountId !== '')
+                  .every((c) => c.selected)
+                  ? 'Deselect all'
+                  : 'Select all'}
               </button>
             </div>
 
@@ -266,17 +325,20 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
                 </thead>
                 <tbody>
                   {candidates.map((candidate, idx) => (
-                    <tr key={candidate.smsId || idx} className={candidate.duplicate ? 'row-duplicate' : ''}>
+                    <tr
+                      key={candidate.fingerprint}
+                      className={candidate.duplicate ? 'row-duplicate' : ''}
+                    >
                       <td>
                         <input
                           type="checkbox"
-                          checked={candidate.selected}
-                          onChange={(e) => {
-                            const checked = e.target.checked
-                            setCandidates((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, selected: checked } : c)),
-                            )
-                          }}
+                          checked={
+                            candidate.selected && candidate.selectedAccountId !== ''
+                          }
+                          disabled={candidate.selectedAccountId === ''}
+                          onChange={(e) =>
+                            updateCandidate(idx, { selected: e.target.checked })
+                          }
                           aria-label={`Select ${candidate.merchant}`}
                         />
                       </td>
@@ -286,13 +348,26 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
                       <td>
                         <strong>{candidate.merchant}</strong>
                         {candidate.duplicate ? (
-                          <span className="badge badge-warning" style={{ marginLeft: 6 }}>
-                            Duplicate
+                          <span
+                            className="badge badge-warning"
+                            style={{ marginLeft: 6 }}
+                            title={
+                              candidate.matchedTransactionId
+                                ? 'Matches a transaction already recorded'
+                                : 'Another SMS in this scan reports the same transaction'
+                            }
+                          >
+                            {candidate.matchedTransactionId
+                              ? 'Already recorded'
+                              : 'Repeat SMS'}
                           </span>
                         ) : null}
                       </td>
                       <td>
-                        <span className={`tabular ${candidate.kind === 'income' ? 'text-positive' : 'text-danger'}`}>
+                        <span
+                          className={`tabular ${candidate.kind === 'income' ? 'text-positive' : 'text-danger'}`}
+                        >
+                          {candidate.kind === 'income' ? '+' : '−'}
                           {formatMoney(candidate.amountPaise)}
                         </span>
                       </td>
@@ -300,32 +375,35 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
                         <select
                           className="select select-compact"
                           value={candidate.selectedAccountId}
+                          aria-label={`Account for ${candidate.merchant}`}
                           onChange={(e) => {
-                            const val = e.target.value
-                            setCandidates((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, selectedAccountId: val } : c)),
-                            )
+                            const accountId = e.target.value
+                            updateCandidate(idx, {
+                              selectedAccountId: accountId,
+                              selected: accountId !== '' && !candidate.duplicate,
+                            })
                           }}
                         >
-                          {data.accounts
-                            .filter((a) => !a.archived)
-                            .map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name}
-                              </option>
-                            ))}
+                          <option value="">
+                            {candidate.rawAccountDigits
+                              ? `Choose account (…${candidate.rawAccountDigits})`
+                              : 'Choose account'}
+                          </option>
+                          {activeAccounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
                         </select>
                       </td>
                       <td>
                         <select
                           className="select select-compact"
                           value={candidate.selectedCategoryId}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setCandidates((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, selectedCategoryId: val } : c)),
-                            )
-                          }}
+                          aria-label={`Category for ${candidate.merchant}`}
+                          onChange={(e) =>
+                            updateCandidate(idx, { selectedCategoryId: e.target.value })
+                          }
                         >
                           <option value="">(Uncategorized)</option>
                           {data.categories
@@ -345,8 +423,16 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        <footer className="cluster modal-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-          <button type="button" className="button button-secondary" onClick={onClose} disabled={submitting}>
+        <footer
+          className="cluster modal-actions"
+          style={{ justifyContent: 'flex-end', marginTop: 16 }}
+        >
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={onClose}
+            disabled={submitting}
+          >
             Cancel
           </button>
           <button
@@ -358,7 +444,7 @@ export function SmsImportDialog({ onClose }: { onClose: () => void }) {
             <Icon name="plus" size={17} />
             {submitting
               ? 'Importing...'
-              : `Import ${selectedCount} expense${selectedCount === 1 ? '' : 's'}`}
+              : `Import ${selectedCount} transaction${selectedCount === 1 ? '' : 's'}`}
           </button>
         </footer>
       </div>

@@ -59,7 +59,13 @@ public class FinTrackSmsPlugin extends Plugin {
         };
         String sortOrder = Telephony.Sms.DATE + " DESC";
 
+        if (untilMs < sinceMs) {
+            call.reject("untilMs must not be earlier than sinceMs");
+            return;
+        }
+
         JSArray messagesArray = new JSArray();
+        boolean truncated = false;
         ContentResolver cr = getContext().getContentResolver();
 
         try (Cursor cursor = cr.query(uri, projection, selection, selectionArgs, sortOrder)) {
@@ -71,6 +77,11 @@ public class FinTrackSmsPlugin extends Plugin {
 
                 int count = 0;
                 do {
+                    if (count >= MAX_MESSAGES) {
+                        // More messages exist in the range; only the newest are returned.
+                        truncated = true;
+                        break;
+                    }
                     JSObject item = new JSObject();
                     item.put("id", cursor.getString(idIdx));
                     item.put("address", cursor.getString(addressIdx));
@@ -78,7 +89,7 @@ public class FinTrackSmsPlugin extends Plugin {
                     item.put("dateMs", cursor.getLong(dateIdx));
                     messagesArray.put(item);
                     count++;
-                } while (cursor.moveToNext() && count < MAX_MESSAGES);
+                } while (cursor.moveToNext());
             }
         } catch (Exception e) {
             call.reject("Failed to query SMS inbox", e);
@@ -87,6 +98,7 @@ public class FinTrackSmsPlugin extends Plugin {
 
         JSObject result = new JSObject();
         result.put("messages", messagesArray);
+        result.put("truncated", truncated);
         call.resolve(result);
     }
 }

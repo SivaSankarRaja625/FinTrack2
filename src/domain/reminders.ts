@@ -148,7 +148,8 @@ function smsExpenseReminder(settings: AppSettings, now = new Date()): DatedRemin
       date: todayStr,
       route: '/transactions?action=scan-sms',
       leadDays: [0],
-      detail: 'Scan and review received transaction SMS messages to keep your ledger up to date.',
+      detail:
+        'Scan and review received transaction SMS messages to keep your ledger up to date.',
       evidence: `Daily reminder configured for ${settings.smsExpenseReminderTime ?? '21:00'}.`,
     },
   ]

@@ -8,6 +8,7 @@
 FinTrack is an offline-first, private personal finance manager for an individual in India. The user wants to effortlessly capture daily expenses by parsing transaction SMS notifications received from Indian banks, card issuers, and UPI services, avoiding repetitive manual data entry.
 
 Success means:
+
 1. The user can on-demand scan messages received within a custom date range (defaulting to the past 24 hours / 1 day).
 2. The parser accurately extracts debit amounts, merchant/payee descriptions, transaction dates, and account/card last-4 digits from standard Indian transactional SMS messages while ignoring OTPs, promos, and non-financial text.
 3. Candidate transactions are presented in an interactive review dialog where the user verifies accounts, selects categories, checks duplicate warnings, and confirms import into the encrypted ledger.
@@ -18,19 +19,20 @@ Success means:
 
 1. **Interactive on-demand scan and review dialog (Selected):**
    The user triggers the scan when convenient. A custom Capacitor plugin queries the device SMS inbox for the requested timeframe, a pure domain module parses the messages, and a review dialog allows the user to inspect, categorize, and approve transactions before they are committed to the encrypted database.
-   *Why selected:* Preserves FinTrack's deterministic accounting and privacy-first model. Eliminates unintended ledger corruption and duplicate entries while keeping the user in full control.
+   _Why selected:_ Preserves FinTrack's deterministic accounting and privacy-first model. Eliminates unintended ledger corruption and duplicate entries while keeping the user in full control.
 
 2. **Background SMS receiver with automated auto-commit:**
    A background `BroadcastReceiver` catches `SMS_RECEIVED` events and writes directly to the ledger.
-   *Why rejected:* Bypasses user oversight, risks silent errors or incorrect categorization, requires intrusive background listeners and extra `RECEIVE_SMS` permissions, and complicates encryption key lifecycles when the app is locked.
+   _Why rejected:_ Bypasses user oversight, risks silent errors or incorrect categorization, requires intrusive background listeners and extra `RECEIVE_SMS` permissions, and complicates encryption key lifecycles when the app is locked.
 
 3. **Background SMS staging queue with notification badge:**
    Background listener writes candidate rows to an unencrypted staging store; user reviews later.
-   *Why rejected:* Unnecessary background battery drain and stores sensitive transaction drafts in an unencrypted state while the app PIN is locked.
+   _Why rejected:_ Unnecessary background battery drain and stores sensitive transaction drafts in an unencrypted state while the app PIN is locked.
 
 ## Architecture and components
 
 ### 1. Native Android Plugin (`FinTrackSmsPlugin.java`)
+
 - **Location:** `android/app/src/main/java/com/fintrack/app/FinTrackSmsPlugin.java`
 - **Registration:** In `MainActivity.java` via `registerPlugin(FinTrackSmsPlugin.class)`.
 - **Permissions:** Declares `@CapacitorPlugin(name = "FinTrackSms", permissions = { @Permission(strings = { Manifest.permission.READ_SMS }, alias = "sms") })`.
@@ -42,6 +44,7 @@ Success means:
   - Safety cap: Limits scan results to a maximum of 500 messages per call to prevent memory pressure.
 
 ### 2. Platform Adapter (`src/platform/sms.ts`)
+
 - Provides TypeScript contract:
   ```ts
   export interface RawSmsMessage {
@@ -60,6 +63,7 @@ Success means:
 - Methods: `getSmsCapability()`, `requestSmsPermission()`, and `readInboxMessages({ sinceMs, untilMs })`.
 
 ### 3. Pure Domain Parser & Deduplication (`src/domain/sms.ts`)
+
 - **Purity:** Pure TypeScript module; zero React, DOM, or Capacitor imports. Fully testable via Vitest.
 - **Message Filtering:**
   - Excludes messages matching OTP / authentication patterns (e.g. `otp`, `one time password`, `verification code`, `secret code`).
@@ -76,6 +80,7 @@ Success means:
   - Marks matched candidates as `duplicate: true` with a pointer to the existing transaction so the user can easily omit them.
 
 ### 4. Interactive Review Dialog (`src/features/transactions/SmsImportDialog.tsx`)
+
 - Triggered by a **"Scan SMS"** button in `TransactionsPage.tsx` (visible when on Android or SMS capability is present).
 - **Time Window Filter:**
   - Defaults to **Last 24 Hours** (1 day).
@@ -88,6 +93,7 @@ Success means:
   - "Import Selected (N)" button writes valid transactions to the encrypted database using `commitImport` from `FinanceContext`.
 
 ### 5. Daily End-of-Day Reminder Notification
+
 - **Configuration in `AppSettings`:**
   - `smsExpenseReminderEnabled: boolean` (default: `true`).
   - `smsExpenseReminderTime: string` (HH:mm format, default: `'21:00'` / 9:00 PM).
