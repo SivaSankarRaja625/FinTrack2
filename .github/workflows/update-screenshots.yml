@@ -1,0 +1,71 @@
+name: Update screenshot baselines
+
+# Re-takes the e2e screenshot baselines on GitHub's Linux runner, the same
+# runner the e2e job compares against. The new images are pushed to a
+# separate branch, screenshots/<branch>, for review; nothing is committed to
+# the pull request itself. Copy the reviewed images into the pull request in
+# a normal commit so that CI runs on them.
+#
+# Run it by adding the "update-screenshots" label to a pull request, or from
+# the Actions tab once this workflow is on the default branch.
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-screenshots-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'update-screenshots' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Re-take screenshots that differ
+        # Only screenshots that no longer match are rewritten. Other failures
+        # still fail this job, so broken screens are not captured as baselines.
+        run: pnpm exec playwright test --update-snapshots=changed e2e/app.spec.ts
+      - name: Push changed baselines for review
+        run: |
+          if git diff --quiet -- e2e; then
+            echo "Screenshot baselines already match this runner." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          target="screenshots/${SOURCE_BRANCH}"
+          git switch -c "$target"
+          git add e2e
+          git commit -m "test(e2e): screenshot baselines from the CI runner for ${SOURCE_BRANCH}"
+          git push --force origin "HEAD:refs/heads/${target}"
+          {
+            echo "Changed baselines were pushed to \`${target}\`:"
+            git diff --name-only HEAD~1 HEAD | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the label so it can be added again
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/update-screenshots" || true
