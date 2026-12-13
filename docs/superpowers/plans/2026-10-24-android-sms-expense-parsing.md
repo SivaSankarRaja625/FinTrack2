@@ -31,12 +31,15 @@
 ### Task 1: Domain SMS Parsing and Candidate Preview
 
 **Files:**
+
 - Create: `src/domain/sms.ts`
 - Test: `src/domain/sms.test.ts`
 
 **Interfaces:**
+
 - Consumes: `Account`, `Category`, `Transaction`, `Paise`, `ISODate` from `src/domain/types.ts`.
 - Produces:
+
   ```ts
   export interface RawSmsMessage {
     id: string
@@ -73,7 +76,7 @@
   ```
 
 - [ ] **Step 1: Write failing unit tests for `src/domain/sms.test.ts`**
-  Cover:
+      Cover:
   - Debit SMS formats: HDFC card spent, SBI UPI debit, ICICI bank debit, Axis bank debit.
   - Credit/refund SMS format: "credited with Rs ...", "refund of Rs ...".
   - OTP and authentication filtering: messages containing "OTP", "verification code", "secret code" return `null`.
@@ -82,8 +85,8 @@
   - Duplicate detection: marking `duplicate: true` when a transaction with same `accountId`, `date`, and `amountPaise` already exists.
 
 - [ ] **Step 2: Run test to verify it fails**
-  Run: `pnpm vitest run src/domain/sms.test.ts`
-  Expected: FAIL with missing module `src/domain/sms.ts`.
+      Run: `pnpm vitest run src/domain/sms.test.ts`
+      Expected: FAIL with missing module `src/domain/sms.ts`.
 
 - [ ] **Step 3: Implement `src/domain/sms.ts`**
   - Implement regex parsers for Indian financial SMS messages:
@@ -96,8 +99,8 @@
   - Implement `previewSmsTransactions` mapping candidates to accounts, categories, and checking duplicate collisions.
 
 - [ ] **Step 4: Run test to verify it passes**
-  Run: `pnpm vitest run src/domain/sms.test.ts`
-  Expected: PASS
+      Run: `pnpm vitest run src/domain/sms.test.ts`
+      Expected: PASS
 
 - [ ] **Step 5: Commit**
   ```bash
@@ -110,6 +113,7 @@
 ### Task 2: Daily End-of-Day SMS Expense Reminder in Domain & Settings
 
 **Files:**
+
 - Modify: `src/domain/types.ts`
 - Modify: `src/domain/defaults.ts`
 - Modify: `src/domain/schemas.ts`
@@ -117,6 +121,7 @@
 - Test: `src/domain/reminders.test.ts` (or add unit test)
 
 **Interfaces:**
+
 - Consumes: `AppSettings`, `DatedReminder` from `src/domain/types.ts`.
 - Produces:
   - `AppSettings.smsExpenseReminderEnabled: boolean`
@@ -124,11 +129,11 @@
   - Reminder entry with `ruleType: 'recurring-due'` (or dedicated key `sms-expense-reminder`) scheduled at the user's chosen evening time.
 
 - [ ] **Step 1: Write failing test for daily SMS expense reminder**
-  In `src/domain/reminders.test.ts`, add test verifying that when `settings.smsExpenseReminderEnabled` is `true`, `collectDatedReminders(data, settings)` includes a reminder for today (or tomorrow if past the time) pointing to `/transactions?action=scan-sms`.
+      In `src/domain/reminders.test.ts`, add test verifying that when `settings.smsExpenseReminderEnabled` is `true`, `collectDatedReminders(data, settings)` includes a reminder for today (or tomorrow if past the time) pointing to `/transactions?action=scan-sms`.
 
 - [ ] **Step 2: Run test to verify it fails**
-  Run: `pnpm vitest run src/domain/reminders.test.ts`
-  Expected: FAIL (missing settings properties and reminder).
+      Run: `pnpm vitest run src/domain/reminders.test.ts`
+      Expected: FAIL (missing settings properties and reminder).
 
 - [ ] **Step 3: Update `src/domain/types.ts`, `defaults.ts`, `schemas.ts`, and `reminders.ts`**
   - Add `smsExpenseReminderEnabled?: boolean` and `smsExpenseReminderTime?: string` to `AppSettings` in `src/domain/types.ts`.
@@ -137,8 +142,8 @@
   - Add `smsExpenseReminder(...)` generator in `src/domain/reminders.ts` and include it in `collectDatedReminders`.
 
 - [ ] **Step 4: Run tests to verify they pass**
-  Run: `pnpm vitest run src/domain/reminders.test.ts src/domain/schemas.test.ts`
-  Expected: PASS
+      Run: `pnpm vitest run src/domain/reminders.test.ts src/domain/schemas.test.ts`
+      Expected: PASS
 
 - [ ] **Step 5: Commit**
   ```bash
@@ -151,6 +156,7 @@
 ### Task 3: Native Android Capacitor SMS Plugin
 
 **Files:**
+
 - Create: `android/app/src/main/java/com/fintrack/app/FinTrackSmsPlugin.java`
 - Modify: `android/app/src/main/java/com/fintrack/app/MainActivity.java`
 - Modify: `android/app/src/main/AndroidManifest.xml`
@@ -158,8 +164,10 @@
 - Create: `src/platform/sms.test.ts`
 
 **Interfaces:**
+
 - Consumes: Android ContentResolver, Capacitor Plugin bridge.
 - Produces:
+
   ```ts
   export interface SmsCapability {
     available: boolean
@@ -167,17 +175,20 @@
   }
   export function getSmsCapability(): SmsCapability
   export function requestSmsPermission(): Promise<boolean>
-  export function fetchInboxSms(options: { sinceMs: number; untilMs?: number }): Promise<RawSmsMessage[]>
+  export function fetchInboxSms(options: {
+    sinceMs: number
+    untilMs?: number
+  }): Promise<RawSmsMessage[]>
   ```
 
 - [ ] **Step 1: Write unit tests for `src/platform/sms.test.ts`**
-  Mock Capacitor platform and plugin calls to verify:
+      Mock Capacitor platform and plugin calls to verify:
   - On web platform: `getSmsCapability()` returns `{ available: false, platform: 'web' }` and `fetchInboxSms` returns empty array.
   - On android platform: delegates to plugin `checkPermissions`, `requestPermissions`, and `listMessages`.
 
 - [ ] **Step 2: Run test to verify it fails**
-  Run: `pnpm vitest run src/platform/sms.test.ts`
-  Expected: FAIL (missing `src/platform/sms.ts`).
+      Run: `pnpm vitest run src/platform/sms.test.ts`
+      Expected: FAIL (missing `src/platform/sms.ts`).
 
 - [ ] **Step 3: Implement `FinTrackSmsPlugin.java`, register in `MainActivity.java`, and update `AndroidManifest.xml`**
   - Add `<uses-permission android:name="android.permission.READ_SMS" />` to `android/app/src/main/AndroidManifest.xml`.
@@ -192,9 +203,9 @@
   - Implement `src/platform/sms.ts` to wrap `registerPlugin('FinTrackSms')`.
 
 - [ ] **Step 4: Run platform tests and permission check**
-  Run: `pnpm vitest run src/platform/sms.test.ts`
-  Run: `node scripts/check-android-manifest.mjs` (or verify that no forbidden permissions are added).
-  Expected: PASS
+      Run: `pnpm vitest run src/platform/sms.test.ts`
+      Run: `node scripts/check-android-manifest.mjs` (or verify that no forbidden permissions are added).
+      Expected: PASS
 
 - [ ] **Step 5: Commit**
   ```bash
@@ -207,11 +218,13 @@
 ### Task 4: Interactive SMS Import Review Dialog UI
 
 **Files:**
+
 - Create: `src/features/transactions/SmsImportDialog.tsx`
 - Modify: `src/features/transactions/TransactionsPage.tsx`
 - Test: `src/features/transactions/SmsImportDialog.test.tsx` (or component test)
 
 **Interfaces:**
+
 - Consumes:
   - `useFinance()` for `data.accounts`, `data.categories`, `data.transactions`, and `commitImport`.
   - `fetchInboxSms` from `src/platform/sms.ts`.
@@ -228,8 +241,8 @@
   - Verify that clicking "Import Selected" calls `commitImport` with selected transactions.
 
 - [ ] **Step 2: Run test to verify it fails**
-  Run: `pnpm vitest run src/features/transactions/SmsImportDialog.test.tsx`
-  Expected: FAIL
+      Run: `pnpm vitest run src/features/transactions/SmsImportDialog.test.tsx`
+      Expected: FAIL
 
 - [ ] **Step 3: Implement `SmsImportDialog.tsx` and integrate into `TransactionsPage.tsx`**
   - Create `SmsImportDialog.tsx` matching the design and layout of `CsvImportDialog.tsx`.
@@ -239,8 +252,8 @@
     - Render `SmsImportDialog` when `scanSmsOpen` is true.
 
 - [ ] **Step 4: Run tests to verify they pass**
-  Run: `pnpm vitest run src/features/transactions/`
-  Expected: PASS
+      Run: `pnpm vitest run src/features/transactions/`
+      Expected: PASS
 
 - [ ] **Step 5: Commit**
   ```bash
@@ -253,29 +266,31 @@
 ### Task 5: Settings UI for Daily Expense Reminder & Notification Sync
 
 **Files:**
+
 - Modify: `src/features/settings/SettingsPage.tsx`
 - Modify: `src/app/FinanceContext.tsx` (if needed for settings update)
 - Test: `src/features/settings/SettingsPage.test.tsx` (or existing settings test)
 
 **Interfaces:**
+
 - Consumes: `updateSettings` from `FinanceContext`.
 - Produces:
   - Toggle for `smsExpenseReminderEnabled` under Reminders.
   - Time input for `smsExpenseReminderTime` (default `21:00`).
 
 - [ ] **Step 1: Write test for reminder settings in `SettingsPage`**
-  Verify toggling daily SMS reminder and editing time updates app settings.
+      Verify toggling daily SMS reminder and editing time updates app settings.
 
 - [ ] **Step 2: Run test to verify it fails**
-  Run: `pnpm vitest run src/features/settings/`
-  Expected: FAIL
+      Run: `pnpm vitest run src/features/settings/`
+      Expected: FAIL
 
 - [ ] **Step 3: Update `SettingsPage.tsx`**
-  Add daily SMS expense reminder toggle and time picker in the Reminders section.
+      Add daily SMS expense reminder toggle and time picker in the Reminders section.
 
 - [ ] **Step 4: Run test to verify it passes**
-  Run: `pnpm vitest run src/features/settings/`
-  Expected: PASS
+      Run: `pnpm vitest run src/features/settings/`
+      Expected: PASS
 
 - [ ] **Step 5: Commit**
   ```bash
@@ -288,23 +303,24 @@
 ### Task 6: Full Verification and Quality Audit
 
 **Files:**
+
 - Run all checks and tests across the workspace.
 
 - [ ] **Step 1: Run linter and formatting checks**
-  Run: `pnpm lint`
-  Expected: PASS
+      Run: `pnpm lint`
+      Expected: PASS
 
 - [ ] **Step 2: Run offline and permission security checks**
-  Run: `pnpm check:offline`
-  Expected: PASS
+      Run: `pnpm check:offline`
+      Expected: PASS
 
 - [ ] **Step 3: Run all unit and integration tests**
-  Run: `pnpm test`
-  Expected: PASS
+      Run: `pnpm test`
+      Expected: PASS
 
 - [ ] **Step 4: Verify typecheck and production build**
-  Run: `pnpm typecheck`
-  Expected: PASS
+      Run: `pnpm typecheck`
+      Expected: PASS
 
 - [ ] **Step 5: Commit any final test or build adjustments**
   ```bash

@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useFinance } from '../../app/FinanceContext'
@@ -39,14 +39,17 @@ export function TransactionsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const smsCapability = useMemo(() => getSmsCapability(), [])
 
-  useEffect(() => {
-    if (searchParams.get('action') === 'scan-sms') {
-      setSmsOpen(true)
+  // The end-of-day SMS reminder links here with ?action=scan-sms.
+  const smsRequested =
+    smsCapability.available && searchParams.get('action') === 'scan-sms'
+  const closeSmsDialog = () => {
+    setSmsOpen(false)
+    if (searchParams.has('action')) {
       const next = new URLSearchParams(searchParams)
       next.delete('action')
       setSearchParams(next, { replace: true })
     }
-  }, [searchParams, setSearchParams])
+  }
   const [reimbursementId, setReimbursementId] = useState<string | null>(null)
   const [activityExpenseId, setActivityExpenseId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
@@ -566,7 +569,7 @@ export function TransactionsPage() {
         />
       ) : null}
       {importOpen ? <CsvImportDialog onClose={() => setImportOpen(false)} /> : null}
-      {smsOpen ? <SmsImportDialog onClose={() => setSmsOpen(false)} /> : null}
+      {smsOpen || smsRequested ? <SmsImportDialog onClose={closeSmsDialog} /> : null}
       <ConfirmDialog
         open={deleteTarget !== null}
         title={

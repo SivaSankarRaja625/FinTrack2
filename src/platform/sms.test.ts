@@ -19,11 +19,7 @@ vi.mock('@capacitor/core', () => ({
   }),
 }))
 
-import {
-  fetchInboxSms,
-  getSmsCapability,
-  requestSmsPermission,
-} from './sms'
+import { fetchInboxSms, getSmsCapability, requestSmsPermission } from './sms'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -35,7 +31,10 @@ describe('src/platform/sms', () => {
     mocks.platform = 'web'
     expect(getSmsCapability()).toEqual({ available: false, platform: 'web' })
     expect(await requestSmsPermission()).toBe(false)
-    expect(await fetchInboxSms({ sinceMs: Date.now() - 86400000 })).toEqual([])
+    expect(await fetchInboxSms({ sinceMs: Date.now() - 86400000 })).toEqual({
+      messages: [],
+      truncated: false,
+    })
     expect(mocks.listMessages).not.toHaveBeenCalled()
   })
 
@@ -57,12 +56,25 @@ describe('src/platform/sms', () => {
     const granted = await requestSmsPermission()
     expect(granted).toBe(true)
 
-    const messages = await fetchInboxSms({ sinceMs: 1729700000000 })
+    const { messages, truncated } = await fetchInboxSms({ sinceMs: 1729700000000 })
     expect(messages).toHaveLength(1)
     expect(messages[0]?.address).toBe('VM-HDFCBK')
+    expect(truncated).toBe(false)
     expect(mocks.listMessages).toHaveBeenCalledWith({
       sinceMs: 1729700000000,
       untilMs: undefined,
     })
+  })
+
+  it('reports when the device returned only the newest messages', async () => {
+    mocks.platform = 'android'
+    mocks.listMessages.mockResolvedValue({ messages: [], truncated: true })
+    expect(await fetchInboxSms({ sinceMs: 0 })).toEqual({ messages: [], truncated: true })
+  })
+
+  it('rejects an invalid time range before calling the device', async () => {
+    mocks.platform = 'android'
+    await expect(fetchInboxSms({ sinceMs: Number.NaN })).rejects.toThrow()
+    expect(mocks.listMessages).not.toHaveBeenCalled()
   })
 })

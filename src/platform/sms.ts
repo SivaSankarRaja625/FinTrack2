@@ -9,7 +9,7 @@ interface FinTrackSmsPlugin {
   listMessages(options: {
     sinceMs: number
     untilMs?: number
-  }): Promise<{ messages: RawSmsMessage[] }>
+  }): Promise<{ messages: RawSmsMessage[]; truncated?: boolean }>
 }
 
 const nativeSms = registerPlugin<FinTrackSmsPlugin>('FinTrackSms')
@@ -17,6 +17,12 @@ const nativeSms = registerPlugin<FinTrackSmsPlugin>('FinTrackSms')
 export interface SmsCapability {
   available: boolean
   platform: 'android' | 'web'
+}
+
+export interface InboxSmsResult {
+  messages: RawSmsMessage[]
+  /** True when the range held more messages than the device returns; the oldest were left out. */
+  truncated: boolean
 }
 
 export function getSmsCapability(): SmsCapability {
@@ -36,8 +42,12 @@ export async function requestSmsPermission(): Promise<boolean> {
 export async function fetchInboxSms(options: {
   sinceMs: number
   untilMs?: number
-}): Promise<RawSmsMessage[]> {
-  if (!getSmsCapability().available) return []
+}): Promise<InboxSmsResult> {
+  if (!getSmsCapability().available) return { messages: [], truncated: false }
+  if (!Number.isFinite(options.sinceMs)) throw new Error('Invalid scan start time')
+  if (options.untilMs !== undefined && !Number.isFinite(options.untilMs)) {
+    throw new Error('Invalid scan end time')
+  }
   const result = await nativeSms.listMessages(options)
-  return result.messages ?? []
+  return { messages: result.messages ?? [], truncated: result.truncated === true }
 }

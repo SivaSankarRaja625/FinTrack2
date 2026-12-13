@@ -36,7 +36,10 @@ export const appSettingsSchema = z.object({
   quietHoursStart: z.string().regex(/^\d{2}:\d{2}$/u),
   quietHoursEnd: z.string().regex(/^\d{2}:\d{2}$/u),
   smsExpenseReminderEnabled: z.boolean().optional(),
-  smsExpenseReminderTime: z.string().regex(/^\d{2}:\d{2}$/u).optional(),
+  smsExpenseReminderTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/u)
+    .optional(),
   androidBackupEnabled: z.boolean(),
   lastSystemSnapshotAt: isoDateTime.nullable(),
   lastManualBackupAt: isoDateTime.nullable(),
@@ -228,6 +231,7 @@ export const transactionSchema = z
     financialEventId: id.optional(),
     financialOriginId: id.optional(),
     reimbursementOf: id.optional(),
+    smsFingerprint: z.string().trim().min(1).max(64).optional(),
   })
   .superRefine((transaction, context) => {
     if (transaction.kind !== 'adjustment' && transaction.amountPaise <= 0) {

@@ -8,6 +8,17 @@ limit, statement day, and payment due day. Card balances come from the account
 ledger: enter an amount owed as a negative opening balance and record payments
 as transfers, not income. Cycle days are informational; check the latest statement
 for the actual due amount and date.
+On Android, **Scan SMS** under Transactions reads bank and card SMS for a chosen
+timeframe and lists the debits and credits found for review; nothing is saved until
+you import. Scheduled, requested, declined and due-date messages are skipped, as are
+credit-card bill payments, which should be recorded as transfers. A message is matched
+to an account only when its last four digits identify exactly one account; otherwise
+choose the account before importing. Repeat SMS for the same transaction and messages
+already imported are flagged. A long timeframe may hold more messages than one scan
+reads; the dialog says when older messages were left out.
+An optional daily reminder (Alerts → Settings, with Android reminders on) notifies
+at the time you choose; tapping it opens the SMS scan. A reminder whose time has
+passed is not sent late.
 Under **Resilience** in More, designate emergency bank cash and separately
 identify accessible, user-verified deposits or liquid/overnight funds as
 second-line reserves. Overdrafts, goal-linked money, locked funds and stale
